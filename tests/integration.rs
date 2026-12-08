@@ -446,6 +446,18 @@ fn staged_type_change_blocks_everything() {
     f.unchanged_after_failure("file.txt");
 }
 
+#[test]
+fn help_points_to_github_repository() {
+    let output = assert_cmd::Command::new(env!("CARGO_BIN_EXE_git-sync-submodule-refs"))
+        .arg("--help")
+        .timeout(Duration::from_secs(10))
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains(env!("CARGO_PKG_REPOSITORY")));
+}
+
 #[cfg(unix)]
 #[test]
 fn non_utf8_path_is_rejected_without_lossy_conversion() {

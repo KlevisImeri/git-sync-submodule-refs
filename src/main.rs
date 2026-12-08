@@ -533,7 +533,8 @@ async fn run() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     if args == ["--help"] || args == ["-h"] {
         println!(
-            "git sync-submodule-refs\n\nRecursively commit and push existing submodule reference changes.\nRefuses all other uncommitted work. Does not pull or advance checkouts.\nNo flags are needed. See README.md for safety and limitations."
+            "git sync-submodule-refs\n\nRecursively commit and push existing submodule reference changes.\nRefuses all other uncommitted work. Does not pull or advance checkouts.\nNo flags are needed. See {} for safety and limitations.",
+            env!("CARGO_PKG_REPOSITORY"),
         );
         return Ok(());
     }

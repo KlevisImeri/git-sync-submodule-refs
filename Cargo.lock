@@ -272,6 +272,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "klevis-xtask"
+version = "0.1.0"
+source = "git+https://github.com/KlevisImeri/klevis-xtask?tag=v0.1.0#443883f58c168061802186bc86837e8125aa5890"
+dependencies = [
+ "anyhow",
+ "rpm",
+ "toml_edit",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -806,9 +816,7 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "rpm",
- "tempfile",
- "toml_edit",
+ "klevis-xtask",
 ]
 
 [[package]]

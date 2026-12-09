@@ -6,8 +6,4 @@ publish = false
 
 [dependencies]
 anyhow = "1"
-rpm = { version = "0.23", default-features = false, features = ["payload", "gzip-compression"] }
-toml_edit = "0.25"
-
-[dev-dependencies]
-tempfile = "3"
+klevis-xtask = { git = "https://github.com/KlevisImeri/klevis-xtask", tag = "v0.1.0" }

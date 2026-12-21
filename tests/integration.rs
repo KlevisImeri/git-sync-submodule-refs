@@ -457,14 +457,16 @@ fn staged_type_change_blocks_everything() {
 
 #[test]
 fn help_points_to_github_repository() {
-    let output = assert_cmd::Command::new(env!("CARGO_BIN_EXE_git-sync-submodule-refs"))
-        .arg("--help")
-        .timeout(Duration::from_secs(10))
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    assert!(stdout.contains(env!("CARGO_PKG_REPOSITORY")));
+    for args in [["--help"].as_slice(), &["pull", "--help"]] {
+        let output = assert_cmd::Command::new(env!("CARGO_BIN_EXE_git-sync-submodule-refs"))
+            .args(args)
+            .timeout(Duration::from_secs(10))
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(stdout.lines().next(), Some(env!("CARGO_PKG_REPOSITORY")));
+    }
 }
 
 #[cfg(unix)]

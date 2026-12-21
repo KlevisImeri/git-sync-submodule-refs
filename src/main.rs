@@ -542,14 +542,14 @@ async fn run() -> Result<()> {
         ["pull"] => true,
         ["--help"] | ["-h"] => {
             println!(
-                "git sync-submodule-refs [pull]\n\nWithout arguments:\n  Recursively commit and push existing submodule reference changes.\n  Refuses all other uncommitted work. Does not pull or advance checkouts.\n\nWith `pull`:\n  Validate that the repository tree has nothing to commit, then fast-forward\n  the root and all nested submodules onto their branches configured in .gitmodules.\n\nSee {} for safety and limitations.",
+                "{}\n\nUsage: git sync-submodule-refs [pull]\n\nWithout arguments:\n  Recursively commit and push existing submodule reference changes.\n  Refuses all other uncommitted work. Does not pull or advance checkouts.\n\nWith `pull`:\n  Validate that the repository tree has nothing to commit, then fast-forward\n  the root and all nested submodules onto their branches configured in .gitmodules.",
                 env!("CARGO_PKG_REPOSITORY"),
             );
             return Ok(());
         }
         ["pull", "--help"] | ["pull", "-h"] => {
             println!(
-                "git sync-submodule-refs pull\n\nValidate that the root and all nested submodules have nothing to commit,\nthen fetch and fast-forward each repository onto its branch configured in .gitmodules\n(attaching detached submodule HEADs to that branch).\n\nSee {} for safety and limitations.",
+                "{}\n\nUsage: git sync-submodule-refs pull\n\nValidate that the root and all nested submodules have nothing to commit,\nthen fetch and fast-forward each repository onto its branch configured in .gitmodules\n(attaching detached submodule HEADs to that branch).",
                 env!("CARGO_PKG_REPOSITORY"),
             );
             return Ok(());

@@ -48,7 +48,11 @@ impl Workflow {
                     Phase::Fetch
                 };
             }
-            Phase::Fetch | Phase::Preflight | Phase::Publish => {
+            Phase::Fetch => {
+                self.cursor = 0;
+                self.phase = Phase::Preflight;
+            }
+            Phase::Preflight | Phase::Publish => {
                 // This guard also makes malformed states fail closed.
                 if self.cursor >= self.total {
                     self.phase = Phase::Failed;
@@ -56,14 +60,6 @@ impl Workflow {
                 }
                 let next = self.cursor + 1;
                 match self.phase {
-                    Phase::Fetch => {
-                        if next == self.total {
-                            self.cursor = 0;
-                            self.phase = Phase::Preflight;
-                        } else {
-                            self.cursor = next;
-                        }
-                    }
                     Phase::Preflight => {
                         if next == self.total {
                             self.cursor = 0;
@@ -153,7 +149,11 @@ impl PullWorkflow {
                     PullPhase::Fetch
                 };
             }
-            PullPhase::Fetch | PullPhase::Preflight | PullPhase::Apply => {
+            PullPhase::Fetch => {
+                self.cursor = 0;
+                self.phase = PullPhase::Preflight;
+            }
+            PullPhase::Preflight | PullPhase::Apply => {
                 // This guard also makes malformed states fail closed.
                 if self.cursor >= self.total {
                     self.phase = PullPhase::Failed;
@@ -161,14 +161,6 @@ impl PullWorkflow {
                 }
                 let next = self.cursor + 1;
                 match self.phase {
-                    PullPhase::Fetch => {
-                        if next == self.total {
-                            self.cursor = 0;
-                            self.phase = PullPhase::Preflight;
-                        } else {
-                            self.cursor = next;
-                        }
-                    }
                     PullPhase::Preflight => {
                         if next == self.total {
                             self.cursor = 0;
@@ -222,10 +214,8 @@ mod tests {
             trace.push((code(state.phase), state.cursor));
             state = state.respond(true, true);
         }
-        let mut expected = vec![(0, 0)];
-        for phase in [1, 2] {
-            expected.extend((0..3).map(|index| (phase, index)));
-        }
+        let mut expected = vec![(0, 0), (1, 0)];
+        expected.extend((0..3).map(|index| (2, index)));
         for index in 0..3 {
             expected.extend((3..=7).map(|phase| (phase, index)));
         }
@@ -270,7 +260,7 @@ mod tests {
 
     #[test]
     fn cursor_boundaries_fail_closed_without_overflow() {
-        for phase in [Phase::Fetch, Phase::Preflight, Phase::Publish] {
+        for phase in [Phase::Preflight, Phase::Publish] {
             let invalid = Workflow {
                 phase,
                 cursor: usize::MAX,
@@ -314,10 +304,8 @@ mod tests {
             trace.push((pull_code(state.phase), state.cursor));
             state = state.respond(true);
         }
-        let mut expected = vec![(0, 0)];
-        for phase in [1, 2] {
-            expected.extend((0..3).map(|index| (phase, index)));
-        }
+        let mut expected = vec![(0, 0), (1, 0)];
+        expected.extend((0..3).map(|index| (2, index)));
         for index in 0..3 {
             expected.extend([3, 4].map(|phase| (phase, index)));
         }
@@ -341,7 +329,7 @@ mod tests {
 
     #[test]
     fn pull_cursor_boundaries_fail_closed_without_overflow() {
-        for phase in [PullPhase::Fetch, PullPhase::Preflight, PullPhase::Apply] {
+        for phase in [PullPhase::Preflight, PullPhase::Apply] {
             let invalid = PullWorkflow {
                 phase,
                 cursor: usize::MAX,

@@ -5,7 +5,7 @@ mod safety;
 mod workflow;
 
 use anyhow::{Context, Result, bail};
-use git::{bytes, git, head, predicate};
+use git::{active_git_states, bytes, fetch_all, git, head, predicate};
 use git_spawn::parse::StatusKind;
 use std::{
     env,
@@ -170,26 +170,11 @@ async fn inspect(path: &Path, repos: &mut Vec<Repo>, errors: &mut ValidationRepo
         bail!("{}: submodule is not initialized", path.display());
     }
     head(path).await?;
-    for state in [
-        "MERGE_HEAD",
-        "CHERRY_PICK_HEAD",
-        "REVERT_HEAD",
-        "rebase-merge",
-        "rebase-apply",
-        "sequencer",
-        "BISECT_LOG",
-        "index.lock",
-    ] {
-        let state_path = git(path, &["rev-parse", "--git-path", state]).await?;
-        if path
-            .join(state_path.strip_suffix('\n').unwrap_or(&state_path))
-            .exists()
-        {
-            errors.reject(format!(
-                "{}: unfinished or active Git operation ({state})",
-                path.display()
-            ));
-        }
+    for state in active_git_states(path).await? {
+        errors.reject(format!(
+            "{}: unfinished or active Git operation ({state})",
+            path.display()
+        ));
     }
     let modules = modules(path).await?;
     let status = bytes(
@@ -402,13 +387,9 @@ impl GitBoundary {
         Ok(())
     }
 
-    async fn fetch(&self, index: usize) -> Result<()> {
-        git(
-            &self.repos[index].path,
-            &["fetch", "--all", "--no-recurse-submodules"],
-        )
-        .await?;
-        Ok(())
+    async fn fetch_all(&self) -> Result<()> {
+        let paths: Vec<PathBuf> = self.repos.iter().map(|r| r.path.clone()).collect();
+        fetch_all(&paths).await
     }
 
     async fn preflight(&mut self, index: usize) -> Result<()> {
@@ -483,6 +464,15 @@ impl GitBoundary {
             .context("No prepared repository")?
             .repo;
         if let Some(branch) = &repo.branch {
+            let current = head(&repo.path).await?;
+            let upstream = git(&repo.path, &["rev-parse", "--verify", "@{upstream}"])
+                .await?
+                .trim()
+                .to_owned();
+            if current == upstream {
+                println!("Up to date: {}", repo.path.display());
+                return Ok(());
+            }
             let remote = git(
                 &repo.path,
                 &["config", "--get", &format!("branch.{branch}.remote")],
@@ -517,7 +507,7 @@ impl GitBoundary {
         use workflow::Phase;
         match phase {
             Phase::Validate => self.validate().await?,
-            Phase::Fetch => self.fetch(index).await?,
+            Phase::Fetch => self.fetch_all().await?,
             Phase::Preflight => self.preflight(index).await?,
             Phase::Prepare => return self.prepare(index).await,
             Phase::StageReferences => self.stage_references().await?,

@@ -607,3 +607,26 @@ fn pull_rejects_unpublished_detached_head_before_switching() {
     assert!(stderr.contains("unpublished commits"), "stderr: {stderr}");
     assert_eq!(git(&f.grand, &["rev-parse", "HEAD"]), detached_head);
 }
+
+#[test]
+fn up_to_date_repositories_skip_remote_push() {
+    let f = Fixture::new();
+    // Fails immediately if `git push` even connects to the remote (even for a no-op push).
+    git(&f.grand, &["config", "remote.origin.receivepack", "false"]);
+    git(&f.child, &["config", "remote.origin.receivepack", "false"]);
+    Fixture::commit(&f.root);
+    let expected = git(&f.root, &["rev-parse", "HEAD"]);
+
+    let output = f.run();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("Up to date:"), "stdout: {stdout}");
+    assert_eq!(
+        expected,
+        git(&f.base.join("root.git"), &["rev-parse", "main"])
+    );
+}

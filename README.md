@@ -47,6 +47,23 @@ cargo install --git https://github.com/KlevisImeri/git-sync-submodule-refs.git -
 
 Once installed on your `PATH`, Git automatically discovers `git sync-submodule-refs`.
 
+## Optimizations
+
+If your submodules use SSH remotes (such as `git@github.com:...`), enabling OpenSSH connection multiplexing in `~/.ssh/config` avoids repeating the full SSH handshake for every repository and makes multi-submodule syncs noticeably faster:
+
+```sshconfig
+Host github.com
+  HostName github.com
+  User git
+  ControlMaster auto
+  ControlPath ~/.ssh/cm-%C
+  ControlPersist 5m
+```
+
+- `ControlMaster auto` reuses an existing SSH connection instead of opening a new one per repository.
+- `ControlPath ~/.ssh/cm-%C` stores the temporary local control socket (if `~/.ssh` is tracked in Git, add `cm-*` to `~/.ssh/.gitignore`).
+- `ControlPersist 5m` keeps the shared connection alive in the background for 5 minutes of idle time. To close it early (for example after switching networks/VPN), run `ssh -O exit github.com`.
+
 ## Documentation
 
 For architecture, detailed behavior, safety guarantees, Lean formal verification, development, and releases, see [AGENTS.md](AGENTS.md) and [verification/README.md](verification/README.md).

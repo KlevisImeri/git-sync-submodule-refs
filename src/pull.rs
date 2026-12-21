@@ -1,6 +1,6 @@
 use crate::{
     ValidationReport,
-    git::{bytes, command, git, head, predicate},
+    git::{active_git_states, bytes, command, fetch_all, git, head, predicate},
     head_has_remote_tag, modules, parse, safety, workflow,
 };
 use anyhow::{Context, Result, bail};
@@ -22,33 +22,16 @@ struct PullTarget {
     local_branch_exists: bool,
 }
 
-const ACTIVE_GIT_STATES: &[&str] = &[
-    "MERGE_HEAD",
-    "CHERRY_PICK_HEAD",
-    "REVERT_HEAD",
-    "rebase-merge",
-    "rebase-apply",
-    "sequencer",
-    "BISECT_LOG",
-    "index.lock",
-];
-
 async fn check_clean_repo(
     path: &Path,
     module_paths: &[String],
     errors: &mut ValidationReport,
 ) -> Result<()> {
-    for state in ACTIVE_GIT_STATES {
-        let state_path = git(path, &["rev-parse", "--git-path", state]).await?;
-        if path
-            .join(state_path.strip_suffix('\n').unwrap_or(&state_path))
-            .exists()
-        {
-            errors.reject(format!(
-                "{}: unfinished or active Git operation ({state})",
-                path.display()
-            ));
-        }
+    for state in active_git_states(path).await? {
+        errors.reject(format!(
+            "{}: unfinished or active Git operation ({state})",
+            path.display()
+        ));
     }
     let status = bytes(
         path,
@@ -358,13 +341,9 @@ impl PullBoundary {
         Ok(())
     }
 
-    async fn fetch(&self, index: usize) -> Result<()> {
-        git(
-            &self.repos[index].path,
-            &["fetch", "--all", "--no-recurse-submodules"],
-        )
-        .await?;
-        Ok(())
+    async fn fetch_all(&self) -> Result<()> {
+        let paths: Vec<PathBuf> = self.repos.iter().map(|r| r.path.clone()).collect();
+        fetch_all(&paths).await
     }
 
     async fn preflight(&mut self, index: usize) -> Result<()> {
@@ -426,7 +405,7 @@ impl PullBoundary {
         use workflow::PullPhase;
         match phase {
             PullPhase::Validate => self.validate().await,
-            PullPhase::Fetch => self.fetch(index).await,
+            PullPhase::Fetch => self.fetch_all().await,
             PullPhase::Preflight => self.preflight(index).await,
             PullPhase::Revalidate => self.revalidate(index).await,
             PullPhase::Apply => self.apply(index).await,

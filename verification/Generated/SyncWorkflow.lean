@@ -94,7 +94,7 @@ def Workflow.new (total : Std.Usize) : Result Workflow := do
     { phase := Phase.Validate, cursor := 0#usize, total, published := 0#usize }
 
 /-- [sync_workflow::{sync_workflow::Workflow}::respond]:
-    Source: 'src/workflow.rs', lines 38:4-99:5
+    Source: 'src/workflow.rs', lines 38:4-95:5
     Visibility: public -/
 def Workflow.respond
   (self : Workflow) (succeeded : Bool) (has_changes : Bool) :
@@ -108,13 +108,7 @@ def Workflow.respond
       then ok { self with phase := Phase.Done }
       else ok { self with phase := Phase.Fetch }
     | Phase.Fetch =>
-      if self.cursor >= self.total
-      then ok { self with phase := Phase.Failed }
-      else
-        let next ← self.cursor + 1#usize
-        if next = self.total
-        then ok { self with phase := Phase.Preflight, cursor := 0#usize }
-        else ok { self with cursor := next }
+      ok { self with phase := Phase.Preflight, cursor := 0#usize }
     | Phase.Preflight =>
       if self.cursor >= self.total
       then ok { self with phase := Phase.Failed }
@@ -152,21 +146,21 @@ def Workflow.respond
   else ok { self with phase := Phase.Failed }
 
 /-- [sync_workflow::child_before_parent]:
-    Source: 'src/workflow.rs', lines 104:0-106:1
+    Source: 'src/workflow.rs', lines 100:0-102:1
     Visibility: public -/
 def child_before_parent
   (child : Std.Usize) (parent : Std.Usize) : Result Bool := do
   ok (child < parent)
 
 /-- [sync_workflow::parent_before_child]:
-    Source: 'src/workflow.rs', lines 109:0-111:1
+    Source: 'src/workflow.rs', lines 105:0-107:1
     Visibility: public -/
 def parent_before_child
   (parent : Std.Usize) (child : Std.Usize) : Result Bool := do
   ok (parent < child)
 
 /-- [sync_workflow::PullPhase]
-    Source: 'src/workflow.rs', lines 114:0-122:1
+    Source: 'src/workflow.rs', lines 110:0-118:1
     Visibility: public -/
 @[discriminant isize]
 inductive PullPhase where
@@ -179,28 +173,28 @@ inductive PullPhase where
 | Failed : PullPhase
 
 /-- [sync_workflow::{impl core::clone::Clone for sync_workflow::PullPhase}::clone]:
-    Source: 'src/workflow.rs', lines 113:9-113:14
+    Source: 'src/workflow.rs', lines 109:9-109:14
     Visibility: public -/
 def PullPhase.Insts.CoreCloneClone.clone
   (self : PullPhase) : Result PullPhase := do
   ok self
 
 /-- Trait implementation: [sync_workflow::{impl core::clone::Clone for sync_workflow::PullPhase}]
-    Source: 'src/workflow.rs', lines 113:9-113:14 -/
+    Source: 'src/workflow.rs', lines 109:9-109:14 -/
 @[reducible]
 def PullPhase.Insts.CoreCloneClone : core.clone.Clone PullPhase := {
   clone := PullPhase.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [sync_workflow::{impl core::marker::Copy for sync_workflow::PullPhase}]
-    Source: 'src/workflow.rs', lines 113:16-113:20 -/
+    Source: 'src/workflow.rs', lines 109:16-109:20 -/
 @[reducible]
 def PullPhase.Insts.CoreMarkerCopy : core.marker.Copy PullPhase := {
   cloneInst := PullPhase.Insts.CoreCloneClone
 }
 
 /-- [sync_workflow::PullWorkflow]
-    Source: 'src/workflow.rs', lines 125:0-131:1
+    Source: 'src/workflow.rs', lines 121:0-127:1
     Visibility: public -/
 structure PullWorkflow where
   phase : PullPhase
@@ -209,28 +203,28 @@ structure PullWorkflow where
   applied : Std.Usize
 
 /-- [sync_workflow::{impl core::clone::Clone for sync_workflow::PullWorkflow}::clone]:
-    Source: 'src/workflow.rs', lines 124:9-124:14
+    Source: 'src/workflow.rs', lines 120:9-120:14
     Visibility: public -/
 def PullWorkflow.Insts.CoreCloneClone.clone
   (self : PullWorkflow) : Result PullWorkflow := do
   ok self
 
 /-- Trait implementation: [sync_workflow::{impl core::clone::Clone for sync_workflow::PullWorkflow}]
-    Source: 'src/workflow.rs', lines 124:9-124:14 -/
+    Source: 'src/workflow.rs', lines 120:9-120:14 -/
 @[reducible]
 def PullWorkflow.Insts.CoreCloneClone : core.clone.Clone PullWorkflow := {
   clone := PullWorkflow.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [sync_workflow::{impl core::marker::Copy for sync_workflow::PullWorkflow}]
-    Source: 'src/workflow.rs', lines 124:16-124:20 -/
+    Source: 'src/workflow.rs', lines 120:16-120:20 -/
 @[reducible]
 def PullWorkflow.Insts.CoreMarkerCopy : core.marker.Copy PullWorkflow := {
   cloneInst := PullWorkflow.Insts.CoreCloneClone
 }
 
 /-- [sync_workflow::{sync_workflow::PullWorkflow}::new]:
-    Source: 'src/workflow.rs', lines 134:4-141:5
+    Source: 'src/workflow.rs', lines 130:4-137:5
     Visibility: public -/
 def PullWorkflow.new (total : Std.Usize) : Result PullWorkflow := do
   ok
@@ -238,7 +232,7 @@ def PullWorkflow.new (total : Std.Usize) : Result PullWorkflow := do
     }
 
 /-- [sync_workflow::{sync_workflow::PullWorkflow}::respond]:
-    Source: 'src/workflow.rs', lines 143:4-195:5
+    Source: 'src/workflow.rs', lines 139:4-187:5
     Visibility: public -/
 def PullWorkflow.respond
   (self : PullWorkflow) (succeeded : Bool) : Result PullWorkflow := do
@@ -250,13 +244,7 @@ def PullWorkflow.respond
       then ok { self with phase := PullPhase.Done }
       else ok { self with phase := PullPhase.Fetch }
     | PullPhase.Fetch =>
-      if self.cursor >= self.total
-      then ok { self with phase := PullPhase.Failed }
-      else
-        let next ← self.cursor + 1#usize
-        if next = self.total
-        then ok { self with phase := PullPhase.Preflight, cursor := 0#usize }
-        else ok { self with cursor := next }
+      ok { self with phase := PullPhase.Preflight, cursor := 0#usize }
     | PullPhase.Preflight =>
       if self.cursor >= self.total
       then ok { self with phase := PullPhase.Failed }

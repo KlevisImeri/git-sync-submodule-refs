@@ -94,7 +94,7 @@ theorem respond_preserves (a : Audit) (s next : Workflow) (success changes : Boo
   | true =>
     cases phase : s.phase <;>
       simp only [Workflow.respond, phase, ↓reduceIte] at transition
-    case Fetch | Preflight | Publish =>
+    case Preflight | Publish =>
       have lt : s.cursor.val < s.total.val := by
         simp only [invariant, phase, ready] at inv
         tauto
@@ -121,7 +121,7 @@ theorem respond_total (s : Workflow) (success changes : Bool) :
   | true =>
     cases phase : s.phase <;>
       simp only [Workflow.respond, phase, ↓reduceIte]
-    case Fetch | Preflight | Publish =>
+    case Preflight | Publish =>
       split_ifs with guard
       · exact ⟨_, rfl⟩
       · have lt : s.cursor.val < s.total.val := by scalar_tac
@@ -371,7 +371,7 @@ theorem pull_respond_preserves (a : PullAudit) (s next : PullWorkflow) (success 
   | true =>
     cases phase : s.phase <;>
       simp only [PullWorkflow.respond, phase, ↓reduceIte] at transition
-    case Fetch | Preflight | Apply =>
+    case Preflight | Apply =>
       have lt : s.cursor.val < s.total.val := by
         simp only [pullInvariant, phase, pullReady] at inv
         tauto
@@ -398,7 +398,7 @@ theorem pull_respond_total (s : PullWorkflow) (success : Bool) :
   | true =>
     cases phase : s.phase <;>
       simp only [PullWorkflow.respond, phase, ↓reduceIte]
-    case Fetch | Preflight | Apply =>
+    case Preflight | Apply =>
       split_ifs with guard
       · exact ⟨_, rfl⟩
       · have lt : s.cursor.val < s.total.val := by scalar_tac

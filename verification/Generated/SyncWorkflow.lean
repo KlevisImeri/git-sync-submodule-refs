@@ -158,4 +158,136 @@ def child_before_parent
   (child : Std.Usize) (parent : Std.Usize) : Result Bool := do
   ok (child < parent)
 
+/-- [sync_workflow::parent_before_child]:
+    Source: 'src/workflow.rs', lines 109:0-111:1
+    Visibility: public -/
+def parent_before_child
+  (parent : Std.Usize) (child : Std.Usize) : Result Bool := do
+  ok (parent < child)
+
+/-- [sync_workflow::PullPhase]
+    Source: 'src/workflow.rs', lines 114:0-122:1
+    Visibility: public -/
+@[discriminant isize]
+inductive PullPhase where
+| Validate : PullPhase
+| Fetch : PullPhase
+| Preflight : PullPhase
+| Revalidate : PullPhase
+| Apply : PullPhase
+| Done : PullPhase
+| Failed : PullPhase
+
+/-- [sync_workflow::{impl core::clone::Clone for sync_workflow::PullPhase}::clone]:
+    Source: 'src/workflow.rs', lines 113:9-113:14
+    Visibility: public -/
+def PullPhase.Insts.CoreCloneClone.clone
+  (self : PullPhase) : Result PullPhase := do
+  ok self
+
+/-- Trait implementation: [sync_workflow::{impl core::clone::Clone for sync_workflow::PullPhase}]
+    Source: 'src/workflow.rs', lines 113:9-113:14 -/
+@[reducible]
+def PullPhase.Insts.CoreCloneClone : core.clone.Clone PullPhase := {
+  clone := PullPhase.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [sync_workflow::{impl core::marker::Copy for sync_workflow::PullPhase}]
+    Source: 'src/workflow.rs', lines 113:16-113:20 -/
+@[reducible]
+def PullPhase.Insts.CoreMarkerCopy : core.marker.Copy PullPhase := {
+  cloneInst := PullPhase.Insts.CoreCloneClone
+}
+
+/-- [sync_workflow::PullWorkflow]
+    Source: 'src/workflow.rs', lines 125:0-131:1
+    Visibility: public -/
+structure PullWorkflow where
+  phase : PullPhase
+  cursor : Std.Usize
+  total : Std.Usize
+  applied : Std.Usize
+
+/-- [sync_workflow::{impl core::clone::Clone for sync_workflow::PullWorkflow}::clone]:
+    Source: 'src/workflow.rs', lines 124:9-124:14
+    Visibility: public -/
+def PullWorkflow.Insts.CoreCloneClone.clone
+  (self : PullWorkflow) : Result PullWorkflow := do
+  ok self
+
+/-- Trait implementation: [sync_workflow::{impl core::clone::Clone for sync_workflow::PullWorkflow}]
+    Source: 'src/workflow.rs', lines 124:9-124:14 -/
+@[reducible]
+def PullWorkflow.Insts.CoreCloneClone : core.clone.Clone PullWorkflow := {
+  clone := PullWorkflow.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [sync_workflow::{impl core::marker::Copy for sync_workflow::PullWorkflow}]
+    Source: 'src/workflow.rs', lines 124:16-124:20 -/
+@[reducible]
+def PullWorkflow.Insts.CoreMarkerCopy : core.marker.Copy PullWorkflow := {
+  cloneInst := PullWorkflow.Insts.CoreCloneClone
+}
+
+/-- [sync_workflow::{sync_workflow::PullWorkflow}::new]:
+    Source: 'src/workflow.rs', lines 134:4-141:5
+    Visibility: public -/
+def PullWorkflow.new (total : Std.Usize) : Result PullWorkflow := do
+  ok
+    { phase := PullPhase.Validate, cursor := 0#usize, total, applied := 0#usize
+    }
+
+/-- [sync_workflow::{sync_workflow::PullWorkflow}::respond]:
+    Source: 'src/workflow.rs', lines 143:4-195:5
+    Visibility: public -/
+def PullWorkflow.respond
+  (self : PullWorkflow) (succeeded : Bool) : Result PullWorkflow := do
+  if succeeded
+  then
+    match self.phase with
+    | PullPhase.Validate =>
+      if self.total = 0#usize
+      then ok { self with phase := PullPhase.Done }
+      else ok { self with phase := PullPhase.Fetch }
+    | PullPhase.Fetch =>
+      if self.cursor >= self.total
+      then ok { self with phase := PullPhase.Failed }
+      else
+        let next ← self.cursor + 1#usize
+        if next = self.total
+        then ok { self with phase := PullPhase.Preflight, cursor := 0#usize }
+        else ok { self with cursor := next }
+    | PullPhase.Preflight =>
+      if self.cursor >= self.total
+      then ok { self with phase := PullPhase.Failed }
+      else
+        let next ← self.cursor + 1#usize
+        if next = self.total
+        then ok { self with phase := PullPhase.Revalidate, cursor := 0#usize }
+        else ok { self with cursor := next }
+    | PullPhase.Revalidate => ok { self with phase := PullPhase.Apply }
+    | PullPhase.Apply =>
+      if self.cursor >= self.total
+      then ok { self with phase := PullPhase.Failed }
+      else
+        let next ← self.cursor + 1#usize
+        if next = self.total
+        then
+          ok
+            {
+              self
+                with
+                phase := PullPhase.Done, cursor := next, applied := next
+            }
+        else
+          ok
+            {
+              self
+                with
+                phase := PullPhase.Revalidate, cursor := next, applied := next
+            }
+    | PullPhase.Done => ok self
+    | PullPhase.Failed => ok self
+  else ok { self with phase := PullPhase.Failed }
+
 end sync_workflow

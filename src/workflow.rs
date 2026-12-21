@@ -105,6 +105,96 @@ pub fn child_before_parent(child: usize, parent: usize) -> bool {
     child < parent
 }
 
+/// Top-down pull order: parents must precede their children.
+pub fn parent_before_child(parent: usize, child: usize) -> bool {
+    parent < child
+}
+
+#[derive(Clone, Copy)]
+pub enum PullPhase {
+    Validate,
+    Fetch,
+    Preflight,
+    Revalidate,
+    Apply,
+    Done,
+    Failed,
+}
+
+#[derive(Clone, Copy)]
+pub struct PullWorkflow {
+    pub phase: PullPhase,
+    pub cursor: usize,
+    pub total: usize,
+    /// Number of repositories whose apply operation succeeded.
+    pub applied: usize,
+}
+
+impl PullWorkflow {
+    pub fn new(total: usize) -> Self {
+        Self {
+            phase: PullPhase::Validate,
+            cursor: 0,
+            total,
+            applied: 0,
+        }
+    }
+
+    pub fn respond(mut self, succeeded: bool) -> Self {
+        if !succeeded {
+            self.phase = PullPhase::Failed;
+            return self;
+        }
+        match self.phase {
+            PullPhase::Validate => {
+                self.phase = if self.total == 0 {
+                    PullPhase::Done
+                } else {
+                    PullPhase::Fetch
+                };
+            }
+            PullPhase::Fetch | PullPhase::Preflight | PullPhase::Apply => {
+                // This guard also makes malformed states fail closed.
+                if self.cursor >= self.total {
+                    self.phase = PullPhase::Failed;
+                    return self;
+                }
+                let next = self.cursor + 1;
+                match self.phase {
+                    PullPhase::Fetch => {
+                        if next == self.total {
+                            self.cursor = 0;
+                            self.phase = PullPhase::Preflight;
+                        } else {
+                            self.cursor = next;
+                        }
+                    }
+                    PullPhase::Preflight => {
+                        if next == self.total {
+                            self.cursor = 0;
+                            self.phase = PullPhase::Revalidate;
+                        } else {
+                            self.cursor = next;
+                        }
+                    }
+                    _ => {
+                        self.cursor = next;
+                        self.applied = next;
+                        self.phase = if next == self.total {
+                            PullPhase::Done
+                        } else {
+                            PullPhase::Revalidate
+                        };
+                    }
+                }
+            }
+            PullPhase::Revalidate => self.phase = PullPhase::Apply,
+            PullPhase::Done | PullPhase::Failed => {}
+        }
+        self
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -202,5 +292,75 @@ mod tests {
         assert!(child_before_parent(0, 1));
         assert!(!child_before_parent(1, 1));
         assert!(!child_before_parent(2, 1));
+    }
+
+    fn pull_code(phase: PullPhase) -> u8 {
+        match phase {
+            PullPhase::Validate => 0,
+            PullPhase::Fetch => 1,
+            PullPhase::Preflight => 2,
+            PullPhase::Revalidate => 3,
+            PullPhase::Apply => 4,
+            PullPhase::Done => 5,
+            PullPhase::Failed => 6,
+        }
+    }
+
+    #[test]
+    fn pull_preflight_precedes_top_down_apply() {
+        let mut state = PullWorkflow::new(3);
+        let mut trace = Vec::new();
+        while !matches!(state.phase, PullPhase::Done | PullPhase::Failed) {
+            trace.push((pull_code(state.phase), state.cursor));
+            state = state.respond(true);
+        }
+        let mut expected = vec![(0, 0)];
+        for phase in [1, 2] {
+            expected.extend((0..3).map(|index| (phase, index)));
+        }
+        for index in 0..3 {
+            expected.extend([3, 4].map(|phase| (phase, index)));
+        }
+        assert_eq!(trace, expected);
+        assert!(matches!(state.phase, PullPhase::Done));
+        assert_eq!(state.applied, 3);
+    }
+
+    #[test]
+    fn pull_every_failure_is_terminal() {
+        let mut state = PullWorkflow::new(2);
+        while !matches!(state.phase, PullPhase::Done | PullPhase::Failed) {
+            let stopped = state.respond(false);
+            assert!(matches!(stopped.phase, PullPhase::Failed));
+            assert!(matches!(stopped.respond(true).phase, PullPhase::Failed));
+            assert_eq!(stopped.cursor, state.cursor);
+            assert_eq!(stopped.applied, state.applied);
+            state = state.respond(true);
+        }
+    }
+
+    #[test]
+    fn pull_cursor_boundaries_fail_closed_without_overflow() {
+        for phase in [PullPhase::Fetch, PullPhase::Preflight, PullPhase::Apply] {
+            let invalid = PullWorkflow {
+                phase,
+                cursor: usize::MAX,
+                total: usize::MAX,
+                applied: 0,
+            };
+            assert!(matches!(invalid.respond(true).phase, PullPhase::Failed));
+            let last = PullWorkflow {
+                cursor: usize::MAX - 1,
+                ..invalid
+            };
+            assert!(!matches!(last.respond(true).phase, PullPhase::Failed));
+        }
+    }
+
+    #[test]
+    fn pull_parents_must_precede_their_children() {
+        assert!(parent_before_child(0, 1));
+        assert!(!parent_before_child(1, 1));
+        assert!(!parent_before_child(2, 1));
     }
 }

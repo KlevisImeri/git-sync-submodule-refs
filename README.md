@@ -29,15 +29,24 @@ Ensure `~/.cargo/bin` is on your `PATH`. Git discovers the installed executable 
 
 ```sh
 git sync-submodule-refs
+git sync-submodule-refs pull
 ```
 
-Run it anywhere inside the parent repository. It always includes nested submodules and pushes; no flags are needed. It never walks upward into parent repositories outside the current repository.
+Run it anywhere inside the parent repository. It always includes nested submodules; no flags are needed. It never walks upward into parent repositories outside the current repository.
 
 ## Behavior
+
+### Default (push submodule reference updates)
 
 1. Validate the root and every nested submodule before committing or pushing anything. Only changes to existing submodule commit references are allowed. Staged/unstaged file edits, untracked non-ignored files, conflicts, uninitialized submodules, and unfinished Git operations cause failure, with repository paths and reasons.
 2. Fetch remote references without pulling, merging, rebasing, or advancing working checkouts. Check publishing prerequisites across the entire tree. Branches must have a remote upstream and cannot be behind or diverged. Detached checkouts are accepted only when already published and no reference commit is needed there.
 3. Process children before parents. Push existing branch commits, record changed child references in each parent, and push the parent. Never commit ordinary file changes or force-push.
+
+### `pull` (fast-forward onto configured `.gitmodules` branches)
+
+1. Validate that the root and every nested submodule have nothing to commit (no staged/unstaged file edits, untracked files, staged submodule changes, uninitialized submodules, or unfinished Git operations), and that every submodule has a `branch` configured in `.gitmodules` (supporting `.` to follow its parent's branch).
+2. Fetch all remotes across the tree without mutating checkouts, verify no branch has diverged, and refuse switching away from a detached `HEAD` with unpublished commits.
+3. Fast-forward the root and every nested submodule onto its configured branch (creating/attaching the local branch instead of leaving detached `HEAD`s). Never commits or pushes.
 
 Automatic commit messages use:
 

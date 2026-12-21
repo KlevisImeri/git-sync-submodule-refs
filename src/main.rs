@@ -1,5 +1,6 @@
 mod git;
 mod parse;
+mod pull;
 mod safety;
 mod workflow;
 
@@ -531,16 +532,30 @@ impl GitBoundary {
 
 async fn run() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
-    if args == ["--help"] || args == ["-h"] {
-        println!(
-            "git sync-submodule-refs\n\nRecursively commit and push existing submodule reference changes.\nRefuses all other uncommitted work. Does not pull or advance checkouts.\nNo flags are needed. See {} for safety and limitations.",
-            env!("CARGO_PKG_REPOSITORY"),
-        );
-        return Ok(());
-    }
-    if !args.is_empty() {
-        bail!("Usage: git sync-submodule-refs (no flags required)");
-    }
+    let is_pull = match args
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
+        [] => false,
+        ["pull"] => true,
+        ["--help"] | ["-h"] => {
+            println!(
+                "git sync-submodule-refs [pull]\n\nWithout arguments:\n  Recursively commit and push existing submodule reference changes.\n  Refuses all other uncommitted work. Does not pull or advance checkouts.\n\nWith `pull`:\n  Validate that the repository tree has nothing to commit, then fast-forward\n  the root and all nested submodules onto their branches configured in .gitmodules.\n\nSee {} for safety and limitations.",
+                env!("CARGO_PKG_REPOSITORY"),
+            );
+            return Ok(());
+        }
+        ["pull", "--help"] | ["pull", "-h"] => {
+            println!(
+                "git sync-submodule-refs pull\n\nValidate that the root and all nested submodules have nothing to commit,\nthen fetch and fast-forward each repository onto its branch configured in .gitmodules\n(attaching detached submodule HEADs to that branch).\n\nSee {} for safety and limitations.",
+                env!("CARGO_PKG_REPOSITORY"),
+            );
+            return Ok(());
+        }
+        _ => bail!("Usage: git sync-submodule-refs [pull]"),
+    };
     // Reject inherited repository/index overrides so -C always addresses the intended repo.
     for variable in [
         "GIT_DIR",
@@ -557,6 +572,9 @@ async fn run() -> Result<()> {
     let cwd = env::current_dir().context("Cannot determine current directory")?;
     let root = git(&cwd, &["rev-parse", "--show-toplevel"]).await?;
     let root = PathBuf::from(root.strip_suffix('\n').unwrap_or(&root));
+    if is_pull {
+        return pull::run(&root).await;
+    }
     println!("Validating {} and all nested submodules...", root.display());
     let repos = tree(&root).await?;
     let mut state = workflow::Workflow::new(repos.len());

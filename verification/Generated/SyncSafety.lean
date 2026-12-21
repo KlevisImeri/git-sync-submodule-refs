@@ -91,4 +91,45 @@ def staged_reference_allowed
   then ok true
   else ok index_matches_checkout
 
+/-- [sync_safety::is_unmodified]:
+    Source: 'src/safety.rs', lines 47:0-52:1 -/
+def is_unmodified (status : ChangeStatus) : Result Bool := do
+  match status with
+  | ChangeStatus.Unmodified => ok true
+  | ChangeStatus.Modified => ok false
+  | ChangeStatus.Other => ok false
+
+/-- [sync_safety::pull_allowed_change]:
+    Source: 'src/safety.rs', lines 56:0-62:1
+    Visibility: public -/
+def pull_allowed_change
+  (is_submodule : Bool) (index : ChangeStatus) (worktree : ChangeStatus) :
+  Result Bool
+  := do
+  if is_submodule
+  then
+    let b ← is_unmodified index
+    if b
+    then status_allowed worktree
+    else ok false
+  else ok false
+
+/-- [sync_safety::fast_forward_allowed]:
+    Source: 'src/safety.rs', lines 65:0-67:1
+    Visibility: public -/
+def fast_forward_allowed
+  (behind_or_same : Bool) (ahead_or_same : Bool) : Result Bool := do
+  if behind_or_same
+  then ok true
+  else ok ahead_or_same
+
+/-- [sync_safety::branch_switch_safe]:
+    Source: 'src/safety.rs', lines 71:0-73:1
+    Visibility: public -/
+def branch_switch_safe
+  (on_named_branch : Bool) (detached_reachable : Bool) : Result Bool := do
+  if on_named_branch
+  then ok true
+  else ok detached_reachable
+
 end sync_safety

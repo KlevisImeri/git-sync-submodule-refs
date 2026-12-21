@@ -62,4 +62,46 @@ theorem effects_respect_git_contracts {history} (git : GitContract history) :
 #print axioms completion_means_published
 #print axioms effects_respect_git_contracts
 
+structure PullGitContract (history : List PullEvent) where
+  treeClean : Prop
+  pullable : Nat → Prop
+  applied : Nat → Prop
+  fastForwardOnly : PullEvent → Prop
+  validate : ∀ event ∈ history, event.phase = .Validate →
+    event.success = true → treeClean
+  preflight : ∀ event ∈ history, event.phase = .Preflight →
+    event.success = true → pullable event.repo
+  apply : ∀ event ∈ history, event.phase = .Apply →
+    event.success = true → applied event.repo
+  commands : ∀ event ∈ history, fastForwardOnly event
+
+theorem pull_mutation_preconditions {total history a s}
+    (execution : PullExecution total history a s)
+    (git : PullGitContract history) (apply : s.phase = .Apply) :
+    git.treeClean ∧ ∀ repo, repo < total.val → git.pullable repo := by
+  obtain ⟨event, member, phase, success⟩ := pull_validation_coverage execution
+    (pull_apply_requires_whole_preflight execution apply).1
+  refine ⟨git.validate event member phase success, ?_⟩
+  intro repo lt
+  obtain ⟨check, member, phase, index, success⟩ :=
+    pull_apply_follows_every_preflight execution apply repo lt
+  simpa [index] using git.preflight check member phase success
+
+theorem pull_completion_means_applied {total history a s}
+    (execution : PullExecution total history a s) (git : PullGitContract history)
+    (done : s.phase = .Done) :
+    ∀ repo, repo < total.val → git.applied repo := by
+  intro repo lt
+  obtain ⟨event, member, phase, index, success⟩ :=
+    pull_successful_completion_covers_every_repository execution done repo lt
+  simpa [index] using git.apply event member phase success
+
+theorem pull_effects_respect_git_contracts {history} (git : PullGitContract history) :
+    ∀ event ∈ history, git.fastForwardOnly event := by
+  exact git.commands
+
+#print axioms pull_mutation_preconditions
+#print axioms pull_completion_means_applied
+#print axioms pull_effects_respect_git_contracts
+
 end sync_workflow

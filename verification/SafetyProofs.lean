@@ -86,6 +86,48 @@ theorem accepted_snapshot_reference_only {Change : Type}
   exact contract.faithful change observed
     ((allowed_change_exact _ _ _).mp (accepted change observed))
 
+/-- Pull rejects every ordinary-file change regardless of index/worktree status. -/
+theorem pull_ordinary_file_rejected (index worktree : ChangeStatus) :
+    pull_allowed_change false index worktree = .ok false := by
+  rfl
+
+/-- Pull rejects any staged change, even on a submodule path. -/
+theorem pull_staged_change_rejected (isSubmodule : Bool) (index worktree : ChangeStatus)
+    (staged : index ≠ .Unmodified) :
+    pull_allowed_change isSubmodule index worktree = .ok false := by
+  cases isSubmodule <;> cases index <;> cases worktree <;>
+    simp_all [pull_allowed_change, is_unmodified, status_allowed]
+
+/-- Pull accepts only an unmodified index with a reference-compatible worktree on a submodule. -/
+theorem pull_allowed_change_exact (isSubmodule : Bool) (index worktree : ChangeStatus) :
+    pull_allowed_change isSubmodule index worktree = .ok true ↔
+      isSubmodule = true ∧ index = .Unmodified ∧ referenceStatus worktree := by
+  cases isSubmodule <;> cases index <;> cases worktree <;>
+    simp [pull_allowed_change, is_unmodified, status_allowed, referenceStatus]
+
+theorem pull_allowed_change_total (isSubmodule : Bool) (index worktree : ChangeStatus) :
+    ∃ result, pull_allowed_change isSubmodule index worktree = .ok result := by
+  cases isSubmodule <;> cases index <;> cases worktree <;>
+    simp [pull_allowed_change, is_unmodified, status_allowed]
+
+theorem fast_forward_allowed_exact (behindOrSame aheadOrSame : Bool) :
+    fast_forward_allowed behindOrSame aheadOrSame = .ok true ↔
+      behindOrSame = true ∨ aheadOrSame = true := by
+  cases behindOrSame <;> cases aheadOrSame <;> simp [fast_forward_allowed]
+
+theorem diverged_fast_forward_rejected :
+    fast_forward_allowed false false = .ok false := by
+  rfl
+
+theorem branch_switch_safe_exact (onNamedBranch detachedReachable : Bool) :
+    branch_switch_safe onNamedBranch detachedReachable = .ok true ↔
+      onNamedBranch = true ∨ detachedReachable = true := by
+  cases onNamedBranch <;> cases detachedReachable <;> simp [branch_switch_safe]
+
+theorem unpublished_detached_switch_rejected :
+    branch_switch_safe false false = .ok false := by
+  rfl
+
 #print axioms ordinary_file_rejected
 #print axioms allowed_change_exact
 #print axioms allowed_change_total
@@ -96,5 +138,13 @@ theorem accepted_snapshot_reference_only {Change : Type}
 #print axioms rejected_check_blocks_gate
 #print axioms staged_reference_exact
 #print axioms accepted_snapshot_reference_only
+#print axioms pull_ordinary_file_rejected
+#print axioms pull_staged_change_rejected
+#print axioms pull_allowed_change_exact
+#print axioms pull_allowed_change_total
+#print axioms fast_forward_allowed_exact
+#print axioms diverged_fast_forward_rejected
+#print axioms branch_switch_safe_exact
+#print axioms unpublished_detached_switch_rejected
 
 end sync_safety

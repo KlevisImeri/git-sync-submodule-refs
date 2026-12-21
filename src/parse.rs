@@ -62,6 +62,54 @@ pub fn status(output: &[u8]) -> Result<Vec<StatusEntry>> {
     Ok(entries)
 }
 
+/// Parse `git config --file .gitmodules --null --get-regexp '^submodule\.'`
+/// into a map from submodule path to its configured `branch` (if any).
+pub fn gitmodules_branches(output: &[u8]) -> Result<BTreeMap<String, Option<String>>> {
+    ensure!(
+        output.is_empty() || output.ends_with(b"\0"),
+        "Git config records must be NUL-terminated"
+    );
+    let mut paths: BTreeMap<String, String> = BTreeMap::new();
+    let mut branches: BTreeMap<String, String> = BTreeMap::new();
+    for record in output.split_str(b"\0").filter(|r| !r.is_empty()) {
+        let (key, value) = record
+            .split_once_str(b"\n")
+            .context("Git config record is missing its value separator")?;
+        let key = key
+            .to_str()
+            .context("Non-UTF-8 Git config keys are not supported")?;
+        let value = value
+            .to_str()
+            .context("Non-UTF-8 Git config values are not supported")?;
+        let Some(rest) = key.strip_prefix("submodule.") else {
+            continue;
+        };
+        let Some((name, field)) = rest.rsplit_once('.') else {
+            continue;
+        };
+        match field {
+            "path" => {
+                ensure!(!value.is_empty(), "Submodule {name:?} has an empty path");
+                paths.insert(name.to_owned(), value.to_owned());
+            }
+            "branch" => {
+                ensure!(!value.is_empty(), "Submodule {name:?} has an empty branch");
+                branches.insert(name.to_owned(), value.to_owned());
+            }
+            _ => {}
+        }
+    }
+    let mut result = BTreeMap::new();
+    for (name, path) in paths {
+        let branch = branches.remove(&name);
+        ensure!(
+            result.insert(path.clone(), branch).is_none(),
+            "Duplicate submodule path {path:?} in .gitmodules"
+        );
+    }
+    Ok(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -112,6 +160,33 @@ mod tests {
             b"160000 commit missing-path\0",
         ] {
             assert!(gitlinks(output, false).is_err());
+        }
+    }
+
+    #[test]
+    fn parses_gitmodules_branches_including_dotted_names() {
+        let input = concat!(
+            "submodule..agents.path\n.agents\0",
+            "submodule..agents.branch\nmain\0",
+            "submodule.custom.name.path\nlibs/my mod\0",
+            "submodule.custom.name.branch\ndev\0",
+            "submodule.pinned.path\nvendor/pinned\0",
+        );
+        let branches = gitmodules_branches(input.as_bytes()).unwrap();
+        assert_eq!(branches[".agents"].as_deref(), Some("main"));
+        assert_eq!(branches["libs/my mod"].as_deref(), Some("dev"));
+        assert_eq!(branches["vendor/pinned"], None);
+    }
+
+    #[test]
+    fn rejects_malformed_gitmodules_records() {
+        for output in [
+            b"submodule.a.path\na".as_slice(),
+            b"submodule.a.path\0",
+            b"submodule.a.path\n\0",
+            b"submodule.a.path\na\0submodule.b.path\na\0",
+        ] {
+            assert!(gitmodules_branches(output).is_err(), "accepted {output:?}");
         }
     }
 }

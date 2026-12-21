@@ -308,4 +308,253 @@ theorem children_published_before_parent_mutation {total history a s} (child : U
 #print axioms children_published_before_parent
 #print axioms children_published_before_parent_mutation
 
+/-! ## Pull workflow proofs -/
+
+structure PullAudit where
+  validated : Bool := false
+  preflighted : Nat := 0
+  applied : Nat := 0
+  revalidated : Bool := false
+
+def PullAudit.record (a : PullAudit) (phase : PullPhase) (success : Bool) : PullAudit :=
+  if !success then a else
+  match phase with
+  | .Validate => { a with validated := true }
+  | .Preflight => { a with preflighted := a.preflighted + 1 }
+  | .Revalidate => { a with revalidated := true }
+  | .Apply => { a with applied := a.applied + 1, revalidated := false }
+  | _ => a
+
+def pullReady (a : PullAudit) (s : PullWorkflow) : Prop :=
+  a.validated = true ∧ a.preflighted = s.total.val ∧
+  a.applied = s.cursor.val ∧ s.applied.val = a.applied ∧
+  s.cursor.val < s.total.val
+
+def pullInvariant (a : PullAudit) (s : PullWorkflow) : Prop :=
+  match s.phase with
+  | .Validate => s.cursor.val = 0 ∧ s.applied.val = 0 ∧
+      a.validated = false ∧ a.preflighted = 0 ∧ a.applied = 0
+  | .Fetch => a.validated = true ∧ a.preflighted = 0 ∧ a.applied = 0 ∧
+      s.applied.val = 0 ∧ s.cursor.val < s.total.val
+  | .Preflight => a.validated = true ∧ a.preflighted = s.cursor.val ∧
+      a.applied = 0 ∧ s.applied.val = 0 ∧ s.cursor.val < s.total.val
+  | .Revalidate => pullReady a s
+  | .Apply => pullReady a s ∧ a.revalidated = true
+  | .Done => a.validated = true ∧ a.preflighted = s.total.val ∧
+      a.applied = s.total.val ∧ s.applied.val = a.applied
+  | .Failed => True
+
+theorem pull_failure_stops (s : PullWorkflow) :
+    s.respond false = .ok { s with phase := .Failed } := by
+  rfl
+
+theorem pull_failure_is_terminal (s : PullWorkflow) (failed : s.phase = .Failed) :
+    s.respond true = .ok s := by
+  simp [PullWorkflow.respond, failed]
+
+theorem pull_new_invariant (total : Usize) :
+    pullInvariant {} { phase := .Validate, cursor := 0#usize, total, applied := 0#usize } := by
+  simp [pullInvariant]
+
+theorem parent_before_child_exact (parent child : Usize) :
+    parent_before_child parent child = .ok true ↔ parent.val < child.val := by
+  simp [parent_before_child]
+
+theorem pull_respond_preserves (a : PullAudit) (s next : PullWorkflow) (success : Bool)
+    (inv : pullInvariant a s) (transition : s.respond success = .ok next) :
+    pullInvariant (a.record s.phase success) next ∧ next.total = s.total := by
+  cases success with
+  | false =>
+    simp [PullWorkflow.respond] at transition
+    subst next
+    simp [pullInvariant]
+  | true =>
+    cases phase : s.phase <;>
+      simp only [PullWorkflow.respond, phase, ↓reduceIte] at transition
+    case Fetch | Preflight | Apply =>
+      have lt : s.cursor.val < s.total.val := by
+        simp only [pullInvariant, phase, pullReady] at inv
+        tauto
+      obtain ⟨z, add, zval⟩ := successor s.cursor s.total lt
+      have guard : ¬s.cursor >= s.total := by scalar_tac
+      simp only [guard, ↓reduceIte, add, bind_ok] at transition
+      split_ifs at transition
+      all_goals
+        simp only [Result.ok.injEq] at transition
+        subst next
+        simp_all [pullInvariant, pullReady, PullAudit.record]
+        all_goals omega
+    all_goals
+      (try split_ifs at transition) <;>
+        simp only [Result.ok.injEq] at transition <;>
+        subst next <;>
+        simp_all [pullInvariant, pullReady, PullAudit.record]
+    all_goals omega
+
+theorem pull_respond_total (s : PullWorkflow) (success : Bool) :
+    ∃ next, s.respond success = .ok next := by
+  cases success with
+  | false => exact ⟨_, pull_failure_stops s⟩
+  | true =>
+    cases phase : s.phase <;>
+      simp only [PullWorkflow.respond, phase, ↓reduceIte]
+    case Fetch | Preflight | Apply =>
+      split_ifs with guard
+      · exact ⟨_, rfl⟩
+      · have lt : s.cursor.val < s.total.val := by scalar_tac
+        obtain ⟨z, add, _⟩ := successor s.cursor s.total lt
+        simp only [add, bind_ok]
+        split_ifs <;> exact ⟨_, rfl⟩
+    all_goals (try split_ifs) <;> exact ⟨_, rfl⟩
+
+structure PullEvent where
+  phase : PullPhase
+  repo : Nat
+  success : Bool
+
+inductive PullExecution (total : Usize) : List PullEvent → PullAudit → PullWorkflow → Prop
+  | start : PullExecution total [] {}
+      { phase := .Validate, cursor := 0#usize, total, applied := 0#usize }
+  | step {history a s next success}
+      (prior : PullExecution total history a s)
+      (notDone : s.phase ≠ .Done) (notFailed : s.phase ≠ .Failed)
+      (transition : s.respond success = .ok next) :
+      PullExecution total
+        ({ phase := s.phase, repo := s.cursor.val, success } :: history)
+        (a.record s.phase success) next
+
+theorem pull_new_exact (total : Usize) :
+    PullWorkflow.new total = .ok
+      { phase := .Validate, cursor := 0#usize, total, applied := 0#usize } := by
+  rfl
+
+theorem pull_execution_invariant {total history a s}
+    (execution : PullExecution total history a s) : pullInvariant a s ∧ s.total = total := by
+  induction execution with
+  | start => exact ⟨pull_new_invariant _, rfl⟩
+  | step prior notDone notFailed transition ih =>
+    have preserved := pull_respond_preserves _ _ _ _ ih.1 transition
+    exact ⟨preserved.1, preserved.2.trans ih.2⟩
+
+theorem pull_apply_requires_whole_preflight {total history a s}
+    (execution : PullExecution total history a s) (apply : s.phase = .Apply) :
+    a.validated = true ∧ a.preflighted = total.val := by
+  obtain ⟨inv, same⟩ := pull_execution_invariant execution
+  simp_all [pullInvariant, pullReady]
+
+theorem pull_validation_coverage {total history a s}
+    (execution : PullExecution total history a s) (validated : a.validated = true) :
+    ∃ event ∈ history, event.phase = .Validate ∧ event.success = true := by
+  induction execution with
+  | start => simp at validated
+  | @step history a s next success prior notDone notFailed transition ih =>
+    by_cases old : a.validated = true
+    · obtain ⟨event, member, facts⟩ := ih old
+      exact ⟨event, List.mem_cons_of_mem _ member, facts⟩
+    · cases success <;> cases phase : s.phase <;>
+        simp_all [PullAudit.record]
+
+theorem pull_apply_in_order {total history a s}
+    (execution : PullExecution total history a s) (apply : s.phase = .Apply) :
+    s.cursor.val = a.applied := by
+  have inv := (pull_execution_invariant execution).1
+  simp only [pullInvariant, apply, pullReady] at inv
+  omega
+
+theorem pull_apply_requires_revalidation {total history a s}
+    (execution : PullExecution total history a s) (apply : s.phase = .Apply) :
+    a.revalidated = true := by
+  have inv := (pull_execution_invariant execution).1
+  simp only [pullInvariant, apply] at inv
+  exact inv.2
+
+theorem pull_successful_completion_count {total history a s}
+    (execution : PullExecution total history a s) (done : s.phase = .Done) :
+    a.applied = total.val := by
+  obtain ⟨inv, same⟩ := pull_execution_invariant execution
+  simp_all [pullInvariant]
+
+def PullCovers (history : List PullEvent) (phase : PullPhase) (count : Nat) : Prop :=
+  ∀ index, index < count → ∃ event ∈ history,
+    event.phase = phase ∧ event.repo = index ∧ event.success = true
+
+private theorem pull_covers_cons {history phase count event}
+    (covered : PullCovers history phase count) : PullCovers (event :: history) phase count := by
+  intro index lt
+  obtain ⟨old, member, facts⟩ := covered index lt
+  exact ⟨old, List.mem_cons_of_mem _ member, facts⟩
+
+private theorem pull_covers_next {history phase count event}
+    (covered : PullCovers history phase count)
+    (facts : event.phase = phase ∧ event.repo = count ∧ event.success = true) :
+    PullCovers (event :: history) phase (count + 1) := by
+  intro index lt
+  by_cases previous : index < count
+  · exact pull_covers_cons covered index previous
+  · have eq : index = count := by omega
+    exact ⟨event, List.mem_cons_self, by simpa [eq] using facts⟩
+
+theorem pull_apply_coverage {total history a s}
+    (execution : PullExecution total history a s) : PullCovers history .Apply a.applied := by
+  induction execution with
+  | start => simp [PullCovers]
+  | @step history a s next success prior notDone notFailed transition ih =>
+    have lifted := @pull_covers_cons history .Apply a.applied
+      { phase := s.phase, repo := s.cursor.val, success } ih
+    cases success <;> cases phase : s.phase <;>
+      simp_all [PullAudit.record]
+    apply pull_covers_next ih
+    exact ⟨rfl, pull_apply_in_order prior phase, rfl⟩
+
+theorem pull_preflight_coverage {total history a s}
+    (execution : PullExecution total history a s) :
+    PullCovers history .Preflight a.preflighted := by
+  induction execution with
+  | start => simp [PullCovers]
+  | @step history a s next success prior notDone notFailed transition ih =>
+    have lifted := @pull_covers_cons history .Preflight a.preflighted
+      { phase := s.phase, repo := s.cursor.val, success } ih
+    cases success <;> cases phase : s.phase <;>
+      simp_all [PullAudit.record]
+    apply pull_covers_next ih
+    have inv := (pull_execution_invariant prior).1
+    simp only [pullInvariant, phase] at inv
+    exact ⟨rfl, inv.2.1.symm, rfl⟩
+
+theorem pull_apply_follows_every_preflight {total history a s}
+    (execution : PullExecution total history a s) (apply : s.phase = .Apply) :
+    PullCovers history .Preflight total.val := by
+  rw [← (pull_apply_requires_whole_preflight execution apply).2]
+  exact pull_preflight_coverage execution
+
+theorem pull_successful_completion_covers_every_repository {total history a s}
+    (execution : PullExecution total history a s) (done : s.phase = .Done) :
+    PullCovers history .Apply total.val := by
+  rw [← pull_successful_completion_count execution done]
+  exact pull_apply_coverage execution
+
+theorem parents_applied_before_child {total history a s} (parent : Usize)
+    (execution : PullExecution total history a s) (apply : s.phase = .Apply)
+    (order : parent_before_child parent s.cursor = .ok true) :
+    ∃ event ∈ history, event.phase = .Apply ∧ event.repo = parent.val ∧
+      event.success = true := by
+  apply pull_apply_coverage execution parent.val
+  rw [← pull_apply_in_order execution apply]
+  exact (parent_before_child_exact _ _).mp order
+
+#print axioms pull_failure_stops
+#print axioms pull_failure_is_terminal
+#print axioms pull_new_invariant
+#print axioms parent_before_child_exact
+#print axioms pull_respond_preserves
+#print axioms pull_respond_total
+#print axioms pull_execution_invariant
+#print axioms pull_apply_requires_whole_preflight
+#print axioms pull_validation_coverage
+#print axioms pull_apply_in_order
+#print axioms pull_apply_requires_revalidation
+#print axioms pull_apply_follows_every_preflight
+#print axioms pull_successful_completion_covers_every_repository
+#print axioms parents_applied_before_child
+
 end sync_workflow

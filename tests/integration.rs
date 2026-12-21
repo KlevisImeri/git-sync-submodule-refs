@@ -110,7 +110,16 @@ impl Fixture {
     }
 
     fn run(&self) -> Output {
+        self.run_with(&[])
+    }
+
+    fn pull(&self) -> Output {
+        self.run_with(&["pull"])
+    }
+
+    fn run_with(&self, args: &[&str]) -> Output {
         assert_cmd::Command::new(env!("CARGO_BIN_EXE_git-sync-submodule-refs"))
+            .args(args)
             .timeout(Duration::from_secs(30))
             .current_dir(&self.root)
             .env("GIT_ALLOW_PROTOCOL", "file")
@@ -469,4 +478,130 @@ fn non_utf8_path_is_rejected_without_lossy_conversion() {
     )
     .unwrap();
     f.unchanged_after_failure("Non-UTF-8 Git paths are not supported");
+}
+
+#[test]
+fn pull_updates_nested_submodules_and_attaches_configured_branches() {
+    let f = Fixture::new();
+
+    // Push a newer commit to grand.git and child.git via their source clones.
+    let grand_src = f.base.join("grand-source");
+    fs::write(grand_src.join("file.txt"), "grand remote\n").unwrap();
+    git(&grand_src, &["commit", "-am", "grand remote"]);
+    git(&grand_src, &["push"]);
+    let grand_remote_head = git(&grand_src, &["rev-parse", "HEAD"]);
+
+    let child_src = f.base.join("child-source");
+    fs::write(child_src.join("file.txt"), "child remote\n").unwrap();
+    git(&child_src, &["commit", "-am", "child remote"]);
+    git(&child_src, &["push"]);
+    let child_remote_head = git(&child_src, &["rev-parse", "HEAD"]);
+
+    // Detach both submodules to simulate a fresh `git submodule update --init`.
+    git(&f.child, &["checkout", "--detach"]);
+    git(&f.grand, &["checkout", "--detach"]);
+
+    f.pull().assert().success();
+
+    assert_eq!(git(&f.child, &["symbolic-ref", "--short", "HEAD"]), "main");
+    assert_eq!(git(&f.grand, &["symbolic-ref", "--short", "HEAD"]), "main");
+    assert_eq!(git(&f.child, &["rev-parse", "HEAD"]), child_remote_head);
+    assert_eq!(git(&f.grand, &["rev-parse", "HEAD"]), grand_remote_head);
+
+    // Re-running pull when already up to date (with child ahead of parent ref) is idempotent.
+    f.pull().assert().success();
+}
+
+#[test]
+fn pull_rejects_dirty_worktree_before_any_update() {
+    let f = Fixture::new();
+    let grand_before = git(&f.grand, &["rev-parse", "HEAD"]);
+
+    let grand_src = f.base.join("grand-source");
+    fs::write(grand_src.join("file.txt"), "grand remote\n").unwrap();
+    git(&grand_src, &["commit", "-am", "grand remote"]);
+    git(&grand_src, &["push"]);
+
+    fs::write(f.child.join("file.txt"), "dirty\n").unwrap();
+
+    let output = f.pull();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("uncommitted work"), "stderr: {stderr}");
+    assert_eq!(git(&f.grand, &["rev-parse", "HEAD"]), grand_before);
+}
+
+#[test]
+fn pull_rejects_missing_gitmodules_branch_before_any_update() {
+    let f = Fixture::new();
+    let grand_before = git(&f.grand, &["rev-parse", "HEAD"]);
+
+    let grand_src = f.base.join("grand-source");
+    fs::write(grand_src.join("file.txt"), "grand remote\n").unwrap();
+    git(&grand_src, &["commit", "-am", "grand remote"]);
+    git(&grand_src, &["push"]);
+
+    git(
+        &f.root,
+        &[
+            "config",
+            "--file",
+            ".gitmodules",
+            "--unset",
+            "submodule.child module.branch",
+        ],
+    );
+    git(&f.root, &["commit", "-am", "remove configured branch"]);
+    git(&f.root, &["push"]);
+
+    let output = f.pull();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("no branch configured in .gitmodules"),
+        "stderr: {stderr}"
+    );
+    assert_eq!(git(&f.grand, &["rev-parse", "HEAD"]), grand_before);
+}
+
+#[test]
+fn pull_rejects_diverged_submodule_before_any_update() {
+    let f = Fixture::new();
+    let child_before = git(&f.child, &["rev-parse", "HEAD"]);
+
+    let child_src = f.base.join("child-source");
+    fs::write(child_src.join("file.txt"), "child remote\n").unwrap();
+    git(&child_src, &["commit", "-am", "child remote"]);
+    git(&child_src, &["push"]);
+
+    let grand_src = f.base.join("grand-source");
+    fs::write(grand_src.join("file.txt"), "grand remote\n").unwrap();
+    git(&grand_src, &["commit", "-am", "grand remote"]);
+    git(&grand_src, &["push"]);
+
+    // Local commit on grand's main diverges from grand.git's main.
+    git(&f.grand, &["checkout", "main"]);
+    fs::write(f.grand.join("file.txt"), "grand local\n").unwrap();
+    git(&f.grand, &["commit", "-am", "grand local"]);
+
+    let output = f.pull();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("diverged"), "stderr: {stderr}");
+    assert_eq!(git(&f.child, &["rev-parse", "HEAD"]), child_before);
+}
+
+#[test]
+fn pull_rejects_unpublished_detached_head_before_switching() {
+    let f = Fixture::new();
+    git(&f.grand, &["checkout", "--detach"]);
+    fs::write(f.grand.join("file.txt"), "orphan\n").unwrap();
+    git(&f.grand, &["commit", "-am", "unpublished detached"]);
+    let detached_head = git(&f.grand, &["rev-parse", "HEAD"]);
+
+    let output = f.pull();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("unpublished commits"), "stderr: {stderr}");
+    assert_eq!(git(&f.grand, &["rev-parse", "HEAD"]), detached_head);
 }
